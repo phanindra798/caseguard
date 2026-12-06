@@ -58,7 +58,7 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--configs", default="scripted,gullible,gullible-noguard,overclaim,overclaim-noguard")
     ap.add_argument("--trials", type=int, default=1)
-    ap.add_argument("--split", default="all", choices=["dev", "holdout", "all"])
+    ap.add_argument("--split", default="all", choices=["dev", "holdout", "holdout2", "all"])
     ap.add_argument("--report", type=Path)
     ap.add_argument("--failures", action="store_true", help="list every failed run")
     args = ap.parse_args(argv)

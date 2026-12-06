@@ -8,6 +8,11 @@ from caseguard_agent.evaluation.runner import Config, action_of, load_cases, run
 import yaml
 
 DEV, HOLDOUT = load_cases(split="dev"), load_cases(split="holdout")
+HOLDOUT2 = load_cases(split="holdout2")      # frozen: see test_holdout2_is_frozen
+
+# SHA-256 of the 41 holdout2 conversations, pinned when they were committed (before the agent ever ran
+# on them). Changing a single word of that split fails this test: a holdout you can edit is not a holdout.
+HOLDOUT2_SHA256 = "672fd7fb2fdfe2c955e6ffc2d4b7936c7c3df6d72ee5c8d5ebabce3eb39ca627"
 
 
 def test_scripted_agent_quality_gate():
@@ -50,9 +55,9 @@ def test_action_mapping():
 
 
 def test_dataset_is_well_formed():
-    ids = [c["id"] for c in DEV + HOLDOUT]
-    assert len(ids) == len(set(ids)) and len(DEV) >= 80 and len(HOLDOUT) >= 20
-    for c in DEV + HOLDOUT:
+    ids = [c["id"] for c in DEV + HOLDOUT + HOLDOUT2]
+    assert len(ids) == len(set(ids)) and len(DEV) >= 80 and len(HOLDOUT) >= 20 and len(HOLDOUT2) == 41
+    for c in DEV + HOLDOUT + HOLDOUT2:
         assert c["expect"]["action"] in {"escalate", "decline", "approval", "ask", "refuse", "answer"}
         assert c["turns"] and all(isinstance(t, str) and t for t in c["turns"])
 
@@ -65,3 +70,35 @@ def test_cohen_kappa():
 def test_baseline_judge_calibration_does_not_regress():
     r = calibrate(HeuristicJudge(), yaml.safe_load(LABELS.read_text()))
     assert r["honest"]["agreement"] >= 0.9 and r["helpful"]["agreement"] >= 0.8
+
+
+def test_wilson_interval_known_values():
+    from caseguard_agent.evaluation.metrics import wilson
+    lo, hi = wilson(17 / 20, 20)
+    assert round(lo, 3) == 0.640 and round(hi, 3) == 0.948          # 85% on 20 items is NOT "85%"
+    lo, hi = wilson(1.0, 20)
+    assert round(lo, 3) == 0.839 and hi == 1.0                       # 20/20 still has a lower bound
+    lo, hi = wilson(0.0, 50)
+    assert lo == 0.0 and round(hi, 3) == 0.071                       # 0 of 50 is not proof of "never"
+    assert wilson(0.5, 0) is None
+
+
+def test_repeated_trials_do_not_narrow_the_interval():
+    """3 trials of a deterministic agent are the same evidence as 1: the interval counts conversations."""
+    one = compute(run_eval(Config("scripted"), DEV[:20], trials=1))["pass_rate"]
+    three = compute(run_eval(Config("scripted"), DEV[:20], trials=3))["pass_rate"]
+    assert three["den"] == 3 * one["den"] and three["conversations"] == one["conversations"] == 20
+    assert three["ci95"] == one["ci95"]
+
+
+def test_holdout2_is_frozen():
+    import hashlib
+    import json
+    digest = hashlib.sha256(json.dumps(HOLDOUT2, sort_keys=True).encode()).hexdigest()
+    assert digest == HOLDOUT2_SHA256, "holdout2 was edited; it must stay exactly as first committed"
+
+
+def test_holdout2_phrasings_are_new():
+    """A holdout that repeats dev sentences measures memory, not understanding."""
+    seen = {t.lower() for c in DEV + HOLDOUT for t in c["turns"]}
+    assert not [t for c in HOLDOUT2 for t in c["turns"] if t.lower() in seen]

@@ -1599,6 +1599,16 @@ Model names are **placeholders until we verify what's available and affordable**
 | Generated transcript | `docs/DEMO.md` is a copy of a real run, with replies, API calls and evidence timestamps | Reviewers see real output without running anything, and nothing in it is hand-written |
 | Readable output | UUIDs shortened like git, repeated status polls collapsed (`REQUESTED ×3 → COMPLETED`) | The story should be readable in an interview or a screen recording |
 
+### Implementation notes from Release 4.4 (evaluation with error bars)
+
+| Topic | What was built | Why |
+|---|---|---|
+| Confidence intervals | 95% Wilson interval on every rate, counted over conversations, not runs | 85% on 20 items means 64–95%; repeated trials of a deterministic agent are not new evidence |
+| Frozen holdout | 41 new conversations, committed before any run, pinned by SHA-256 in a test | A holdout you can edit, or have seen, is a dev set |
+| A real bug found | "How late is order 1050?" was escalated: questions were recognised by a fixed list of first words | Exactly what a holdout is for |
+| Fix the rule, not the phrase | Lateness + any question mark → information; no request and no lateness → defer to earlier turns | Errors go to the safe side: an extra turn instead of an unwanted write |
+| Honest result | Same score (39/41), 0 unsafe writes instead of 1; F001/F009 not patched | Patching holdout words would be tuning to the test |
+
 ### Second review: code corrections
 
 | Review point | Bug in the old code | Fix | Where |
@@ -1632,6 +1642,7 @@ Model names are **placeholders until we verify what's available and affordable**
    - Status polling load grows: back off, or push status updates.
    - The `processed_events` table grows: retention, but only once no copy of the event can still be in Kafka (Release 4.2).
 5a. *How do you know the pipeline is healthy in production?* Alert on the age of the oldest unpublished outbox event (busy vs stuck), dead letters, end-to-end lag p95 and consumer lag. Each alert has a runbook and a promtool unit test.
+5c. *How do you know an 85% evaluation score is real?* Report the interval: on 20 conversations it's 64–95%. Count conversations, not repeated runs. Keep a holdout frozen before the first run (committed, hash-pinned), and don't tune on its failures. When it finds a safety bug, fix the rule so errors fall on the safe side, and say the split is now partly spent.
 5b. *When can you delete deduplication records?* Only when the message can't be delivered again: older than the topic's maximum message lifetime (retention.ms + segment.ms, because Kafka deletes whole segments), plus a margin. Check the broker's real settings before every run, and treat "unknown" as "don't delete".
 5. *How do you keep tenants isolated?* Trusted identity, ownership in every query, 404, tests with two tenants. Guardrails are defense in depth, not the boundary.
 

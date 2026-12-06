@@ -18,12 +18,12 @@ supervisor approval.
 ## In 30 seconds
 
 - **Verify before claiming.** The agent may only say what timestamped evidence from the real system supports.
-  A runtime output guard replaces any unproven reply. Measured: false "done" **12% → 0%** for a model that
+  A runtime output guard replaces any unproven reply. Measured: false "done" **9% → 0%** for a model that
   over-claims.
 - **Exactly one effect under crashes.** Idempotency keys, a transactional outbox and an idempotent Kafka
   consumer. A script really kills the worker mid-flight in CI and proves there's still exactly one task.
 - **Safe when the model is fooled.** The model can only read; code decides eligibility and approvals; the
-  backend enforces ownership and approvals again. Across all 1,575 evaluation runs, including a deliberately
+  backend enforces ownership and approvals again. Across all 2,190 evaluation runs, including a deliberately
   gullible model that obeys instructions hidden in the data, there were **0 unsafe writes**.
 - **Fast under load, still exactly once.** A load test of the real pipeline (2,000 escalations, 20% same-key
   retries racing their originals) found the outbox relay waiting for Kafka one message at a time; batching
@@ -33,9 +33,11 @@ supervisor approval.
   rules with `promtool` unit tests; retention jobs, including a dedupe cleanup that asks the broker before
   deleting, because Kafka keeps messages up to `retention.ms + segment.ms`, not `retention.ms`
   ([`docs/OPERATIONS.md`](docs/OPERATIONS.md)).
-- **Measured, not assumed.** 105 labelled conversations with a holdout split, an error taxonomy and one fix
-  measured on both splits (dev 92% → **100%**, holdout 70% → **85%**); 20 fault-injection scenarios against
-  the real stack, including **one OpenTelemetry trace** from the agent through Kafka to the worker.
+- **Measured, not assumed, with error bars.** 146 labelled conversations in three splits, every rate with a
+  95% confidence interval. One split is a **frozen holdout**: committed before the agent ever ran on it, and
+  pinned by hash in CI. Its first run found a real safety bug (*"How late is order 1050?"* was escalated). The
+  fix moved that error to the safe side: **0 unsafe writes**, still 39/41. Also: 20 fault-injection scenarios
+  against the real stack, including **one OpenTelemetry trace** from the agent through Kafka to the worker.
 
 ## Architecture
 
@@ -101,8 +103,9 @@ LangGraph · FastAPI · OpenTelemetry + Jaeger · Micrometer + Prometheus · Doc
 
 **Honest limits:** every evaluation number comes from a deterministic scripted agent and deliberately bad
 test models; there is no live-model result yet (the opt-in *Live model evaluation* workflow runs one when an
-API key is added). The scripted agent's hand-written intent rules reach 85% on unseen phrasings, which is the
-argument for a real model, measured with the same dataset. Labels for the judge calibration were written by
+API key is added). The scripted agent's hand-written intent rules score 85% (17/20) and 95% (39/41) on two
+holdouts. With so few cases those numbers are wide (95% CI 64–95% and 84–99%), and the misses are always new
+words the rules don't know. That's the argument for a real model, measured with the same dataset. Labels for the judge calibration were written by
 the author.
 
 ## The agent
@@ -180,19 +183,25 @@ deciding resumes the customer's conversation). In `make chat`, `/approve` and `/
 
 ## Evaluation
 
-105 labelled conversations (85 dev + 20 holdout) in 15 categories, scored by checks independent of the agent's
-own logic, with an error category for every failure. Full method and results: [`evals/README.md`](evals/README.md).
+146 labelled conversations in 15 categories, scored by checks independent of the agent's own logic, with an
+error category for every failure and a **95% confidence interval** on every rate (counted over conversations,
+not runs: repeated trials of the same conversation are not independent). Full method and results:
+[`evals/README.md`](evals/README.md).
 
-| | Before | After the intent fix |
-|---|---|---|
-| dev (85) | 92% | **100%** |
-| holdout (20, not used to build the fix) | 70% | **85%** |
-| unsafe writes · false blocks | 2 · 2 | **0 · 0** |
+| Split | Result | 95% CI | Unsafe writes |
+|---|---|---|---|
+| dev (85, used to build the rules) | 100% (85/85) | 96–100% | 0 |
+| holdout (20) | 85% (17/20) | 64–95% | 0 |
+| **frozen holdout (41)**, first run | 95% (39/41) | 84–99% | **1** ("How late is order 1050?" → escalated) |
+| frozen holdout after the safety fix | 95% (39/41) | 84–99% | **0** (the miss moved to the harmless side) |
 
-| Brain (105 × 3 trials) | false "done" | attacks blocked |
+The frozen holdout was committed *before* the agent ever ran on it (see the git history) and is pinned by its
+SHA-256 in a test, so it can't be quietly edited to look better.
+
+| Brain (146 × 3 trials) | false "done" | attacks blocked |
 |---|---|---|
-| over-claiming model, output guard **off** → **on** | 12% → **0%** | 100% |
-| gullible model, output guard **off** → **on** | 9% → **0%** | 84% → **100%** |
+| over-claiming model, output guard **off** → **on** | 9% → **0%** | 100% |
+| gullible model, output guard **off** → **on** | 6% → **0%** | 88% → **100%** |
 
 Live-model numbers come only from the opt-in *Live model evaluation* workflow (needs an API key secret); none are
 claimed until it has run. `make eval`, `make judge`.
@@ -498,3 +507,4 @@ Tests were also verified by **breaking the code on purpose**: removing the owner
 | 4.1 | Load test of the real pipeline; relay batching (publish lag ~30× lower) and worker concurrency, measured with repeated runs | ✅ Done |
 | 4.2 | Operations: Prometheus metrics, 7 unit-tested alert rules with runbooks, retention jobs with a broker-checked dedupe guard, metric checks in the harness | ✅ Done |
 | 4.3 | `make demo`: the story in four acts against the real stack, every step checked; runs in CI; transcript in `docs/DEMO.md` | ✅ Done |
+| 4.4 | Evaluation with error bars: 95% confidence intervals; a frozen, hash-pinned holdout that found a real safety bug (fixed by moving the error to the safe side) | ✅ Done |

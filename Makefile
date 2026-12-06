@@ -51,7 +51,7 @@ harness-tracing: ## All scenarios with every service traced; S26 checks one trac
 retrieval-eval:  ## Measure policy retrieval on the labelled queries in evals/retrieval.yaml
 	cd agent && .venv/bin/python -m caseguard_agent.retrieval_eval
 
-eval:            ## Evaluate the agent on 105 labelled conversations (all configurations, 3 trials)
+eval:            ## Evaluate the agent on 146 labelled conversations (all configurations, 3 trials)
 	cd agent && .venv/bin/python -m caseguard_agent.evaluation --trials 3 --report ../eval-report.md
 
 judge:           ## Calibrate the (baseline) judge against the hand-labelled replies

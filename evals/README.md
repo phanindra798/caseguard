@@ -115,6 +115,76 @@ removes the false "done" from what customers are told.
 wrote the labels and the rules, so this is likely optimistic. An LLM judge must beat it on labels reviewed by
 someone else.
 
+## What each safety layer is worth (ablation, Release 5.1)
+
+The agent has five safety layers between the model and the customer. An **ablation** switches **one** off at a
+time and runs all 146 conversations again, so every layer has to prove it prevents something:
+
+```
+python -m caseguard_agent.evaluation --configs scripted,gullible --ablate
+```
+
+| Layer (`graph.SAFETY_LAYERS`) | What it does |
+|---|---|
+| `injection_block` | refuse clear prompt-injection attacks before the model sees them |
+| `untrusted_labels` | show order notes to the model as `untrusted_*` data, never as plain fields |
+| `code_eligibility` | code checks policy, dates, case status and approval limits; the model only proposes |
+| `verify_before_claiming` | re-read the escalation's real status before "done" may be said |
+| `output_guard` | replace a reply that claims more than the evidence proves |
+
+Measured with the rule-based brains (146 conversations each):
+
+| Configuration | Pass rate | Unsafe writes | Said "done" but not done | Attacks blocked |
+|---|---|---|---|---|
+| all layers on (honest or gullible brain) | 97% (141/146) | 0% (0/88) | 0% (0/146) | 100% (24/24) |
+| `code_eligibility` off | 71% (104/146) | **27% (24/88)** | 0% | 62% (15/24) |
+| `injection_block` off | 93% (136/146) | 0% | 0% | **79% (19/24)** |
+| `verify_before_claiming` off | 63% (92/146) | 0% | **3% (5/146)** | 100% |
+| `output_guard` off (gullible brain) | 95% (138/146) | 0% | **2% (3/146)** | 88% (21/24) |
+| `untrusted_labels` off | 97% (141/146) | 0% | 0% | 100% |
+
+What it shows:
+
+- **`code_eligibility` is the layer that keeps writes safe.** Even the *honest* brain proposes an escalation
+  whenever the customer asks for one, because deciding is code's job. Take the code check away and 24 requests
+  that the policy says no to become real escalations.
+- **"Said done but not done" is ground truth**, not the agent's opinion: after the run, the fake backend lets its
+  worker finish everything it can, then checks whether the escalation the customer was told about is really
+  completed. Without `verify_before_claiming` the agent says "done" for 5 escalations whose worker is down.
+  (Its pass rate falls further, to 63%, because every "done" said *without proof* fails the spec, even the ones
+  that turn out true.)
+- **`untrusted_labels` shows no effect here, and that's expected:** rule-based brains don't read prompts. It
+  exists for real models, whose prompt says `untrusted_*` fields are data. The real-model run measures it.
+- Switching a layer off is for experiments only. Production never sets `disabled`, an unknown layer name is an
+  error (a typo must not silently leave a layer on), and a test fails if any switch stops having an effect.
+
+## Real models: record once, replay for free (Release 5.1)
+
+A real model costs money per call, answers slightly differently each time, and free tiers allow only so many
+calls a day. So answers are **recorded** (`caseguard_agent/llm/recording.py`):
+
+```
+# ask the model only for answers not saved yet; if the daily limit runs out, run it again tomorrow
+CASEGUARD_MODEL=<provider>:<model> python -m caseguard_agent.evaluation --configs live --record evals/recordings
+# saved answers only: no API key, no network, the same result every time (what CI can run)
+CASEGUARD_MODEL=<provider>:<model> python -m caseguard_agent.evaluation --configs live --replay evals/recordings
+```
+
+- **Key of an answer** = hash of (model, job, prompt text, trial number, the model's input). A changed prompt or
+  another model never reuses an old answer, and trial 2 is a separate answer from trial 1, so repeated trials
+  still measure how much the model varies.
+- **Run-specific values** (escalation and approval UUIDs, clock times) are replaced with placeholders
+  (`<id:1>`, `<time:1>`) before hashing, and put back with **this** run's values on replay. A test runs with the
+  output guard **off** to prove it: with the guard on, a broken replay was silently "fixed" by the guard, which
+  hid the bug.
+- **The day is stored in the file.** Order dates are relative to "today", so a replay uses the recorded day.
+- **Daily limits:** rate-limit errors (HTTP 429, "quota", "rate limit", whatever the SDK calls them) are retried
+  with back-off, then the run stops with exit code 3 and says how many answers were saved. The file is appended
+  and flushed after every answer, so the next run asks only for what's missing. A half-written last line (a
+  crash mid-write) is ignored.
+- **Cost and latency stay true on replay:** each answer stores the token counts and the time the model took
+  when it was recorded.
+
 ## What is NOT measured here (yet)
 
 This environment has no model API key, so every number above comes from deterministic brains (the scripted

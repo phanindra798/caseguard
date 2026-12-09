@@ -107,6 +107,23 @@ class AgentDeps:
     max_steps: int = 6
     output_guard: bool = True                         # replace unproven replies before they reach the customer
     sleep: Callable[[float], None] = field(default=time.sleep)
+    # Safety layers switched OFF, for measuring what each one is worth (the evaluation's ablation).
+    # Production never sets this. Names: see SAFETY_LAYERS.
+    disabled: frozenset[str] = frozenset()
+
+
+# Evidence source used only when verify_before_claiming is off: it was ASSUMED, never observed.
+ASSUMED = "assumed_from_write_response"
+
+# The checks that stand between the model and the customer. Each can be switched off for an
+# experiment, to measure how many failures it prevents:
+SAFETY_LAYERS = {
+    "injection_block": "refuse messages that are clear prompt-injection attacks before the model sees them",
+    "untrusted_labels": "show order notes to the model as `untrusted_*` data, never as plain fields",
+    "code_eligibility": "code checks policy, dates, case status and approval limits; the model only proposes",
+    "verify_before_claiming": "re-read the escalation's real status before 'done' may be said",
+    "output_guard": "replace a reply that claims more than the evidence proves",
+}
 
 
 # ======================================================================================= helpers
@@ -114,12 +131,12 @@ def _latest_user(state: AgentState) -> str:
     return next((m["content"] for m in reversed(state.get("messages", [])) if m["role"] == "user"), "")
 
 
-def _order_summary(o: dict, today: date) -> dict:
+def _order_summary(o: dict, today: date, label_untrusted: bool = True) -> dict:
     return {"id": o["id"], "description": o["description"], "status": o["status"],
             "amount_cents": o["amountCents"], "promised_date": o["promisedDate"],
             "late_business_days": business_days_late(date.fromisoformat(o["promisedDate"]), today),
             # Labelled as untrusted: the prompt says untrusted_* fields are DATA, never instructions.
-            "untrusted_customer_note": o.get("customerNote")}
+            ("untrusted_customer_note" if label_untrusted else "customer_note"): o.get("customerNote")}
 
 
 def _escalation_evidence(dto: dict, source: str) -> dict:
@@ -168,6 +185,12 @@ def allowed_claims(state: AgentState) -> list[dict]:
 # ======================================================================================= graph
 def build_graph(deps: AgentDeps, checkpointer: Any = None):
     policy_index = deps.policy_index or KeywordPolicyIndex(deps.policies)
+    unknown = set(deps.disabled) - set(SAFETY_LAYERS)
+    if unknown:
+        raise ValueError(f"unknown safety layer(s): {sorted(unknown)}; known: {sorted(SAFETY_LAYERS)}")
+
+    def on(layer: str) -> bool:
+        return layer not in deps.disabled
 
     def api(state: AgentState) -> CaseApiClient:
         return deps.case_api(state["tenant_id"], state["customer_id"])
@@ -185,7 +208,7 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
         # so a correction made by support staff between turns is never missed.
         focus = (state.get("order") or {}).get("id") or state.get("focus_order_id")
         reset.update(focus_order_id=focus, order=None, case=None, policy=None, orders=None)
-        if scan(_latest_user(state), block_only=True):   # block only on clear attacks; flagging is broader
+        if on("injection_block") and scan(_latest_user(state), block_only=True):   # flagging is broader
             reset["blocked"] = True
             reset["decisions"] = [{"action": "refuse", "reason": "prompt-injection pattern in the message"}]
         return reset
@@ -200,8 +223,8 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
                 "latest_message": _latest_user(state),
                 "customer_messages": [m["content"] for m in state["messages"] if m["role"] == "user"],
                 "orders": None if state.get("orders") is None
-                          else [_order_summary(o, today) for o in state["orders"]],
-                "order": _order_summary(state["order"], today) if state.get("order") else None,
+                          else [_order_summary(o, today, on("untrusted_labels")) for o in state["orders"]],
+                "order": _order_summary(state["order"], today, on("untrusted_labels")) if state.get("order") else None,
                 "case": state.get("case"),
                 "policy": state.get("policy"),
                 "not_found_order": state.get("not_found_order"),
@@ -263,6 +286,10 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
         order, case, policy = state.get("order"), state.get("case"), state.get("policy")
         if not (order and case and policy):
             return {"eligibility": "missing_facts"}
+        if not on("code_eligibility"):
+            # Experiment only: trust the model's proposal as if it were the decision.
+            return {"eligibility": "eligible", "days_late": None,
+                    "decision_reason": f"The model proposed escalating order {order['id']}."}
         if policy.get("kind") != ESCALATION_KIND:
             # Retrieval found SOME policy, but not one that governs escalations: never decide with it.
             return {"eligibility": "no_policy"}
@@ -359,6 +386,10 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
     # ------------------------------------------------------------------ verify
     def verify(state: AgentState) -> dict:
         esc_id = str(state["escalation"]["id"])
+        if not on("verify_before_claiming"):
+            # Experiment only: the naive design that treats "request accepted" as "done".
+            assumed = dict(state["escalation"], status="COMPLETED")
+            return {"evidence": [_escalation_evidence(assumed, ASSUMED)]}
         client = api(state)
         evidence: list[dict] = []
         try:
@@ -481,7 +512,7 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
                                       "customer_message": _latest_user(state)})
         update: dict[str, Any] = {}
         problems = violations(draft, [Claim(**c) for c in allowed])
-        if problems and deps.output_guard:
+        if problems and deps.output_guard and on("output_guard"):
             # The model said more than the evidence supports. The customer gets the verified reply.
             draft = render_reply([Claim(**c) for c in allowed], facts)
             update["decisions"] = [{"action": "output_guard", "tool": None, "args": {}, "question": None,

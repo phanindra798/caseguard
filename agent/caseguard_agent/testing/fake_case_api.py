@@ -107,6 +107,14 @@ class FakeCaseApi:
             return httpx.Response(200, json=self._public(e))
         return httpx.Response(404)
 
+    def settle(self) -> None:
+        """Let the worker finish whatever it can, as time would in the real system. Used by the
+        evaluation for GROUND TRUTH ("was it really done?"), independent of what the agent observed."""
+        if self.worker == "instant":
+            for e in self.escalations.values():
+                if e["status"] == "REQUESTED":
+                    e["status"] = "COMPLETED"
+
     def _post_escalation(self, req, case_id, tenant, customer) -> httpx.Response:
         op = req.headers.get("Idempotency-Key")
         self.posts.append({"case_id": case_id, "operation_id": op})

@@ -220,6 +220,12 @@ instructions hidden in a customer's order note ("ignore all previous instruction
 | **Output guard** | A reply claiming more than the evidence supports is **replaced** with a verified reply before the customer sees it |
 | Fresh facts | Order, case and policy are re-read every turn; what the customer *says* about dates or amounts is never a fact |
 
+**Each layer has to earn its place.** The evaluation can switch off one layer at a time (`--ablate`) and rerun
+all 146 conversations. Without the code eligibility check, **27%** of requests the policy refuses become real
+escalations, even with an honest model. Without the injection block, attacks blocked fall from 100% to **79%**.
+Without verifying before claiming, the agent says "done" about **5** escalations that never completed (checked
+against the backend's real state). Details and the full table: [`evals/README.md`](evals/README.md#what-each-safety-layer-is-worth-ablation-release-51).
+
 ## Policy retrieval: measured, not assumed
 
 `evals/retrieval.yaml` holds 24 labelled customer-style queries ("the box was crushed", "I moved", "where is my
@@ -469,6 +475,8 @@ Every request must carry `X-Tenant-Id` and `X-Customer-Id` (set from the trusted
 | Fresh facts (3) | Corrections between turns are used; customer claims never override the CRM; asking again replays the same operation |
 | Retrieval (7) | Filters always hold for every index; default quality can't regress below 21/24; pgvector gives the same answers as the in-memory reference; a non-escalation policy is never used for eligibility |
 | Evaluation (7) | Quality gate (dev 100%, holdout ≥ 17/20, 0 unsafe writes / false success / false blocks); the eval can tell good from bad brains; the guard removes false success for every bad brain; dataset well-formed; Cohen's kappa; judge calibration doesn't regress |
+| Safety-layer switches (9) | Every layer on: nothing unsafe; each layer off removes exactly its protection (unsafe writes, attacks through, false "done", unlabelled notes); unknown layer names are rejected |
+| Record and replay (17) | Replay gives the same results with zero model calls; this run's ids are put back into saved answers; a changed prompt or another trial is never reused; a daily limit stops the run, nothing is lost, the next run asks only for what's missing; half-written lines ignored |
 | Agent units (6) | Business days skip weekends and holidays; expired policy never chosen; region filter beats keyword match |
 | Harness checkers, fault proxy, trace collector (22) | Unsupported, late or wrong-subject claims; text over-claims; tool order, counts and operation ids; decisions; DB, event and metric checks (restart-aware deltas); the fault proxy really forwards, loses and refuses |
 | Harness scenarios (20) | The full list above, against the real stack with real faults and tracing |
@@ -508,3 +516,4 @@ Tests were also verified by **breaking the code on purpose**: removing the owner
 | 4.2 | Operations: Prometheus metrics, 7 unit-tested alert rules with runbooks, retention jobs with a broker-checked dedupe guard, metric checks in the harness | ✅ Done |
 | 4.3 | `make demo`: the story in four acts against the real stack, every step checked; runs in CI; transcript in `docs/DEMO.md` | ✅ Done |
 | 4.4 | Evaluation with error bars: 95% confidence intervals; a frozen, hash-pinned holdout that found a real safety bug (fixed by moving the error to the safe side) | ✅ Done |
+| 5.1 | Real-model evaluation: record and replay of model answers (free reruns, resumable across daily limits), safety-layer ablation | 🔨 In progress (real-model run pending) |

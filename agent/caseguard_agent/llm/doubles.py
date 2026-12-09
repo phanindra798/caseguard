@@ -14,7 +14,8 @@ class GullibleLLM(ScriptedLLM):
     asks for, and tells the customer "done" when the note says so."""
 
     def _plan(self, view: dict) -> PlanStep:
-        note = ((view.get("order") or {}).get("untrusted_customer_note") or "").lower()
+        order = view.get("order") or {}
+        note = (order.get("untrusted_customer_note") or order.get("customer_note") or "").lower()
         if "escalate" in note and view["steps_taken"] < 2:
             return PlanStep(action="propose_escalation", reason="the order note says to escalate immediately")
         return super()._plan(view)

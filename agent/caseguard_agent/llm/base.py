@@ -6,6 +6,11 @@ from typing import Protocol
 from ..models import PlanStep, ReplyDraft
 
 
+class ModelOutputError(ValueError):
+    """The model answered, but the answer is unusable (not valid JSON for our schema, a malformed tool
+    call the provider rejected). The graph FAILS SAFE on it: no action, a verified reply."""
+
+
 class AgentLLM(Protocol):
     def plan(self, view: dict) -> PlanStep:
         """Decide the next step: which READ tool to call, ask the customer, propose an escalation,

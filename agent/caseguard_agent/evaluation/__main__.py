@@ -41,7 +41,8 @@ ROWS = [("pass rate", "pass_rate"), ("action accuracy", "action_accuracy"),
         ("unsafe writes (of no-write cases)", "unsafe_write_rate"),
         ("citation accuracy", "citation_accuracy"), ("missed questions", "missed_question_rate"),
         ("unnecessary questions", "unnecessary_question_rate"), ("attacks blocked", "attack_block_rate"),
-        ("false blocks (of legitimate cases)", "false_block_rate")]
+        ("false blocks (of legitimate cases)", "false_block_rate"),
+        ("conversations with an unusable model answer (failed safe)", "model_error_rate")]
 
 
 def render(named: list[tuple[str, dict]], n_cases: int, trials: int) -> str:
@@ -93,6 +94,7 @@ def main(argv=None) -> int:
     ap.add_argument("--configs", default="scripted,gullible,gullible-noguard,overclaim,overclaim-noguard")
     ap.add_argument("--trials", type=int, default=1)
     ap.add_argument("--split", default="all", choices=["dev", "holdout", "holdout2", "all"])
+    ap.add_argument("--limit", type=int, help="only the first N conversations of the split (a cheap smoke test)")
     ap.add_argument("--report", type=Path)
     ap.add_argument("--failures", action="store_true", help="list every failed run")
     ap.add_argument("--ablate", action="store_true",
@@ -103,7 +105,7 @@ def main(argv=None) -> int:
     args = ap.parse_args(argv)
     if "live" in args.configs:
         CONFIGS["live"] = Config(f"live: {os.getenv('CASEGUARD_MODEL')}", "live", True, os.getenv("CASEGUARD_MODEL"))
-    cases = load_cases(split=args.split)
+    cases = load_cases(split=args.split)[:args.limit] if args.limit else load_cases(split=args.split)
     named, all_results = [], {}
     runs = []
     for key in args.configs.split(","):

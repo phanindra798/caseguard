@@ -40,6 +40,7 @@ from typing import Any
 from pydantic import BaseModel
 
 from ..models import PlanStep, ReplyDraft
+from .base import ModelOutputError
 from ..usage import UsageMeter
 from .prompts import PLANNER_PROMPT, REPLY_PROMPT
 
@@ -201,6 +202,9 @@ class RecordingLLM:
         self.model_ms += saved["latency_ms"]
         # Usage as the model reported it when the answer was recorded, so cost reports stay true on replay.
         self.meter.record(saved["input_tokens"], saved["output_tokens"])
+        if "error" in saved:
+            # An unusable answer is a RESULT too: replaying it keeps the run identical to the recorded one.
+            raise ModelOutputError(saved["error"])
         return schema.model_validate(_walk(saved["answer"], names.restore))
 
     def _ask_model(self, job: str, view: dict, key: str, stable_view: dict, names: _Placeholders) -> dict:
@@ -212,6 +216,9 @@ class RecordingLLM:
             try:
                 result = self._inner.plan(view) if job == "plan" else self._inner.write_reply(view)
                 break
+            except ModelOutputError as error:
+                result = error
+                break
             except Exception as error:   # noqa: BLE001 - provider SDKs raise their own error types
                 if not is_rate_limit(error):
                     raise
@@ -221,9 +228,12 @@ class RecordingLLM:
                 self.sleep(self.retry_delays[attempt])
         used = UsageMeter.delta(before, self._inner.meter.snapshot())
         entry = {"key": key, "job": job, "trial": self.trial, "input": stable_view,
-                 # Hide this run's ids in the answer too, so replay can put the next run's ids back.
-                 "answer": _walk(json.loads(result.model_dump_json()), names.hide),
                  "input_tokens": used.input_tokens, "output_tokens": used.output_tokens,
                  "latency_ms": round((time.perf_counter() - started) * 1000, 1)}
+        if isinstance(result, ModelOutputError):
+            entry["error"] = names.hide(str(result))[:2000]
+        else:
+            # Hide this run's ids in the answer too, so replay can put the next run's ids back.
+            entry["answer"] = _walk(json.loads(result.model_dump_json()), names.hide)
         self.recording.put(entry)
         return entry

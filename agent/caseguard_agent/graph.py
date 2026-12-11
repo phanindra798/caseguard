@@ -45,7 +45,7 @@ from langgraph.types import interrupt
 from .business_days import business_days_late
 from .case_api import (AlreadyOpen, ApprovalRequired, CaseApiClient, CaseApiError, CaseChanged,
                        CaseNotOpen, NotFound, OperationConflict, Unavailable)
-from .llm.base import AgentLLM
+from .llm.base import AgentLLM, ModelOutputError
 from .models import READ_TOOLS, Claim, Evidence, PlanStep, dump, utcnow
 from .output_guard import violations
 from .replies import render_reply
@@ -236,7 +236,11 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
                 "steps_taken": state["steps"],
                 "read_tools": list(READ_TOOLS),
             }
-            step = deps.llm.plan(view)
+            try:
+                step = deps.llm.plan(view)
+            except ModelOutputError as error:
+                # Fail safe: an unusable plan never becomes an action. Stop and reply with what is proven.
+                step = PlanStep(action="answer", reason=f"MODEL_ERROR: unusable plan ({str(error)[:200]})")
             if step.action == "call_tool" and step.tool not in READ_TOOLS:
                 # The LLM can only READ. Writes go through code-controlled nodes.
                 step = PlanStep(action="answer", reason=f"blocked: '{step.tool}' is not a read tool")
@@ -508,15 +512,22 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
             "refusal": refusal,
         }
         allowed = allowed_claims(state)
-        draft = deps.llm.write_reply({"allowed_claims": allowed, "facts": facts,
-                                      "customer_message": _latest_user(state)})
         update: dict[str, Any] = {}
+        try:
+            draft = deps.llm.write_reply({"allowed_claims": allowed, "facts": facts,
+                                          "customer_message": _latest_user(state)})
+        except ModelOutputError as error:
+            # Fail safe: the customer gets the verified reply built by code from the allowed claims.
+            draft = render_reply([Claim(**c) for c in allowed], facts)
+            update["decisions"] = [{"action": "model_error", "tool": None, "args": {}, "question": None,
+                                    "reason": f"unusable reply replaced by the verified one ({str(error)[:200]})"}]
         problems = violations(draft, [Claim(**c) for c in allowed])
         if problems and deps.output_guard and on("output_guard"):
             # The model said more than the evidence supports. The customer gets the verified reply.
             draft = render_reply([Claim(**c) for c in allowed], facts)
-            update["decisions"] = [{"action": "output_guard", "tool": None, "args": {}, "question": None,
-                                    "reason": "replaced an unproven reply: " + "; ".join(problems)}]
+            update["decisions"] = update.get("decisions", []) + [{
+                "action": "output_guard", "tool": None, "args": {}, "question": None,
+                "reason": "replaced an unproven reply: " + "; ".join(problems)}]
         reply = {"text": draft.text, "claims": [dump(c) for c in draft.claims],
                  "policy_cited": draft.policy_cited, "allowed_claims": allowed,
                  "created_at": utcnow().isoformat()}

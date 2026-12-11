@@ -52,8 +52,12 @@ class Claim(BaseModel):
 class PlanStep(BaseModel):
     """One planner decision. `reason` is logged and tested, so decisions are explainable."""
     action: Literal["call_tool", "ask_customer", "propose_escalation", "answer"]
-    tool: str | None = None
-    args: dict[str, Any] = Field(default_factory=dict)
+    # The enum is a HINT in the JSON schema the model sees; it is deliberately not validated here, so
+    # a model asking for any other tool still reaches the graph's code check and is blocked there.
+    tool: str | None = Field(default=None, description="Required when action is call_tool: the tool's name.",
+                             json_schema_extra={"enum": list(READ_TOOLS) + [None]})
+    args: dict[str, Any] = Field(default_factory=dict,
+                                 description="The tool's arguments only, e.g. {\"order_id\": \"1042\"}.")
     question: str | None = None     # for ask_customer
     reason: str
 

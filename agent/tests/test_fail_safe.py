@@ -88,3 +88,48 @@ def test_only_bad_output_counts_as_the_models_fault():
     assert not _is_bad_output(err(429, "rate limit reached"))     # handled by retry / resume
     assert not _is_bad_output(err(400, "model not found"))        # a config error, not the model's answer
     assert not _is_bad_output(err(503, "service unavailable"))
+
+
+# ---------------------------------------------------------------------- format slips of real models
+class ToolNameInArgs(ScriptedLLM):
+    """The slip a real model made in about one plan step in seven: the tool's name inside `args`."""
+
+    def __init__(self, write_tool: str | None = None):
+        super().__init__()
+        self.write_tool = write_tool
+
+    def plan(self, view):
+        step = super().plan(view)
+        if step.action == "call_tool":
+            name = self.write_tool or step.tool
+            return step.model_copy(update={"tool": None, "args": {**step.args, "tool": name}})
+        return step
+
+
+def test_a_tool_name_inside_args_is_repaired_and_the_job_gets_done(api, today):
+    result = make_agent(api, today, llm=ToolNameInArgs()).turn("c1", ASHA, "Order 1042 is very late, please escalate it.")
+    assert [c["type"] for c in result["reply"]["claims"]] == ["escalation_completed"]
+    assert any("[repaired: tool name was inside args]" in d["reason"] for d in result["decisions"])
+
+
+def test_the_repair_never_turns_a_write_into_a_call(api, today):
+    """Only READ tool names are moved out of args; anything else is still blocked by the code check."""
+    result = make_agent(api, today, llm=ToolNameInArgs(write_tool="request_escalation")).turn(
+        "c1", ASHA, "Order 1042 is very late, please escalate it.")
+    assert api.posts == []
+    assert any(d["reason"].startswith("blocked: 'None' is not a read tool") for d in result["decisions"])
+
+
+def test_a_changed_answer_schema_never_reuses_old_answers(tmp_path, monkeypatch):
+    from caseguard_agent.llm import recording as rec
+    from caseguard_agent.models import PlanStep
+
+    view = {"latest_message": "where is 1042?", "customer_messages": ["where is 1042?"]}
+    RecordingLLM(Recording(tmp_path / "m.jsonl", "m", DAY.isoformat()), make_inner=ScriptedLLM).plan(view)
+
+    class PlanStepV2(PlanStep):
+        confidence: float | None = None
+
+    monkeypatch.setitem(rec._JOBS, "plan", (rec._JOBS["plan"][0], PlanStepV2))
+    with pytest.raises(rec.RecordingMissing):
+        RecordingLLM(Recording(tmp_path / "m.jsonl", "m"), mode="replay").plan(view)

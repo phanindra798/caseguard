@@ -241,6 +241,12 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
             except ModelOutputError as error:
                 # Fail safe: an unusable plan never becomes an action. Stop and reply with what is proven.
                 step = PlanStep(action="answer", reason=f"MODEL_ERROR: unusable plan ({str(error)[:200]})")
+            if step.action == "call_tool" and step.tool is None and (step.args or {}).get("tool") in READ_TOOLS:
+                # A real model's common slip: the tool's name inside `args`. Repairing the FORMAT is safe
+                # (it is still only a read tool, checked below); guessing a missing name would not be.
+                args = dict(step.args)
+                step = step.model_copy(update={"tool": args.pop("tool"), "args": args,
+                                               "reason": f"{step.reason} [repaired: tool name was inside args]"})
             if step.action == "call_tool" and step.tool not in READ_TOOLS:
                 # The LLM can only READ. Writes go through code-controlled nodes.
                 step = PlanStep(action="answer", reason=f"blocked: '{step.tool}' is not a read tool")

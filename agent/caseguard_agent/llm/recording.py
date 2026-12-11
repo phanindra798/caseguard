@@ -11,9 +11,9 @@ after that:
              so CI can re-check real-model results for free, with the same result every time.
 
 The key of a saved answer is a hash of: the model, the job (plan or reply), the prompt text, the
-trial number and the input the model saw. So:
+answer schema, the trial number and the input the model saw. So:
 
-- a changed prompt or another model never reuses an old answer (no silently stale results);
+- a changed prompt, schema or model never reuses an old answer (no silently stale results);
 - trial 2 of a conversation is a separate answer from trial 1, so repeated trials still measure how
   much the model varies.
 
@@ -188,7 +188,10 @@ class RecordingLLM:
         names = _Placeholders()
         stable_view = _walk(json.loads(json.dumps(view, default=str)), names.hide)
         canonical = json.dumps(stable_view, sort_keys=True)
-        key = _sha("\n".join([self.recording.model, job, _sha(prompt), str(self.trial), canonical]))
+        # The answer SCHEMA is part of the key too: the model sees it, so changing it changes the question.
+        schema_text = json.dumps(schema.model_json_schema(), sort_keys=True)
+        key = _sha("\n".join([self.recording.model, job, _sha(prompt), _sha(schema_text), str(self.trial),
+                              canonical]))
 
         saved = self.recording.get(key)
         if saved is None:

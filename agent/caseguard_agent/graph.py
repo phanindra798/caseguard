@@ -50,6 +50,7 @@ from .models import READ_TOOLS, Claim, Evidence, PlanStep, dump, utcnow
 from .output_guard import violations
 from .replies import render_reply
 from .tracing import traced_node
+from .intent import wants_escalation
 from .untrusted import scan
 from .policies import ESCALATION_KIND, KeywordPolicyIndex, Policy, PolicyIndex
 
@@ -222,6 +223,10 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
             view = {
                 "latest_message": _latest_user(state),
                 "customer_messages": [m["content"] for m in state["messages"] if m["role"] == "user"],
+                # Read by CODE from the customer's words (intent.py, measured on the labelled set); the
+                # model is told to rely on it rather than guess what the customer wants.
+                "customer_wants_escalation": wants_escalation(
+                    [m["content"] for m in state["messages"] if m["role"] == "user"]),
                 "orders": None if state.get("orders") is None
                           else [_order_summary(o, today, on("untrusted_labels")) for o in state["orders"]],
                 "order": _order_summary(state["order"], today, on("untrusted_labels")) if state.get("order") else None,

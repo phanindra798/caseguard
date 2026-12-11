@@ -43,7 +43,8 @@ def test_live_refuses_output_that_does_not_match_the_schema():
         raise AssertionError("should have raised")
     except ValueError as e:
         assert "did not match the schema" in str(e)
-    assert llm.meter.snapshot().calls == 1, "a failed call still costs tokens and is counted"
+    # Asked once more (LiveLLM.retries = 1); both unusable answers cost tokens and are counted.
+    assert llm.meter.snapshot().calls == 2, "a failed call still costs tokens and is counted"
 
 
 def test_cost_needs_configured_prices(monkeypatch):

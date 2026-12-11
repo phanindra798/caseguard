@@ -133,3 +133,86 @@ def test_a_changed_answer_schema_never_reuses_old_answers(tmp_path, monkeypatch)
     monkeypatch.setitem(rec._JOBS, "plan", (rec._JOBS["plan"][0], PlanStepV2))
     with pytest.raises(rec.RecordingMissing):
         RecordingLLM(Recording(tmp_path / "m.jsonl", "m"), mode="replay").plan(view)
+
+
+# ---------------------------------------------------------------------- one retry, output method, intent hint
+class FakeChat:
+    """Stands in for a provider's chat model: returns the scripted outcomes in order."""
+
+    def __init__(self, outcomes):
+        self.outcomes, self.calls, self.methods = list(outcomes), [], []
+
+    def with_structured_output(self, schema, method, include_raw):
+        self.methods.append(method)
+        chat = self
+
+        class Runnable:
+            def invoke(self, messages):
+                chat.calls.append(messages)
+                outcome = chat.outcomes.pop(0)
+                if isinstance(outcome, Exception):
+                    raise outcome
+                return {"raw": None, "parsed": outcome, "parsing_error": None if outcome else "bad"}
+
+        return Runnable()
+
+
+def _status_error(status, text):
+    e = Exception(text)
+    e.status_code = status
+    return e
+
+
+def _live(outcomes, **kw):
+    from caseguard_agent.llm.live import LiveLLM
+    chat = FakeChat(outcomes)
+    return LiveLLM("fake:model", chat=chat, **kw), chat
+
+
+def _good():
+    from caseguard_agent.models import PlanStep
+    return PlanStep(action="answer", reason="ok")
+
+
+def test_an_unusable_answer_is_asked_for_once_more_with_the_reason():
+    llm, chat = _live([_status_error(400, "tool_use_failed: attempted to call tool 'final'"), _good()])
+    assert llm.plan({"x": 1}).action == "answer"
+    assert llm.retried == 1 and len(chat.calls) == 2
+    assert "could not be used" in chat.calls[1][-1][1] and "tool_use_failed" in chat.calls[1][-1][1]
+
+
+def test_two_unusable_answers_fail_safe():
+    llm, chat = _live([None, None])            # schema mismatch twice
+    with pytest.raises(ModelOutputError):
+        llm.plan({"x": 1})
+    assert len(chat.calls) == 2
+
+
+def test_auth_errors_are_never_retried_or_hidden():
+    llm, chat = _live([_status_error(401, "invalid api key"), _good()])
+    with pytest.raises(Exception, match="invalid api key"):
+        llm.plan({"x": 1})
+    assert len(chat.calls) == 1
+
+
+def test_output_method_is_configurable_and_names_the_recording(monkeypatch):
+    _, chat = _live([], method="json_schema")
+    assert chat.methods == ["json_schema", "json_schema"]
+    monkeypatch.setenv("CASEGUARD_OUTPUT_METHOD", "json_schema")
+    assert Config("x", "live", model="p:m").model_name == "p:m@json_schema"   # its own recording file
+    monkeypatch.setenv("CASEGUARD_OUTPUT_METHOD", "free_text")
+    with pytest.raises(ValueError, match="CASEGUARD_OUTPUT_METHOD"):
+        Config("x", "live", model="p:m").model_name
+
+
+def test_the_planner_sees_codes_reading_of_what_the_customer_wants(api, today):
+    seen = []
+
+    class Spy(ScriptedLLM):
+        def plan(self, view):
+            seen.append(view["customer_wants_escalation"])
+            return super().plan(view)
+
+    make_agent(api, today, llm=Spy()).turn("c1", ASHA, "Order 1042 never showed up, chase it with a supervisor.")
+    make_agent(api, today, llm=Spy()).turn("c2", ASHA, "Is order 1042 late?")
+    assert seen[0] is True and seen[-1] is False

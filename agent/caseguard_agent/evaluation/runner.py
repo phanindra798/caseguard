@@ -47,7 +47,12 @@ class Config:
 
     @property
     def model_name(self) -> str:
-        return self.model if self.llm == "live" else self.llm
+        """Names the recording too, so it includes how the model is asked for structured output."""
+        if self.llm != "live":
+            return self.llm
+        from ..llm.live import output_method
+        method = output_method()
+        return self.model if method == "function_calling" else f"{self.model}@{method}"
 
     def make_brain(self):
         if self.llm == "scripted":

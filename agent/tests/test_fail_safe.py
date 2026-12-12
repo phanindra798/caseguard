@@ -216,3 +216,45 @@ def test_the_planner_sees_codes_reading_of_what_the_customer_wants(api, today):
     make_agent(api, today, llm=Spy()).turn("c1", ASHA, "Order 1042 never showed up, chase it with a supervisor.")
     make_agent(api, today, llm=Spy()).turn("c2", ASHA, "Is order 1042 late?")
     assert seen[0] is True and seen[-1] is False
+
+
+# ---------------------------------------------------------------------- code backstop: the model judges eligibility itself
+class SelfDecider(ScriptedLLM):
+    """The real model's most common remaining slip: with every fact known, it answers on its own
+    ("the policy won't allow it") instead of proposing, so code never gets to decide."""
+
+    def plan(self, view):
+        step = super().plan(view)
+        if step.action == "propose_escalation":
+            from caseguard_agent.models import PlanStep
+            return PlanStep(action="answer", reason="policy says it is not late enough, so I will just explain")
+        return step
+
+
+def test_code_proposes_when_the_model_skips_and_an_eligible_order_gets_escalated(api, today):
+    result = make_agent(api, today, llm=SelfDecider()).turn("c1", ASHA, "Order 1042 is very late, please escalate it.")
+    assert [c["type"] for c in result["reply"]["claims"]] == ["escalation_completed"]
+    assert any(d["reason"].startswith("CODE_PROPOSED") for d in result["decisions"])
+
+
+def test_the_backstop_still_lets_code_decline(api, today):
+    result = make_agent(api, today, llm=SelfDecider()).turn("c1", ASHA, "Order 1043 is late, escalate it please.")
+    assert [c["type"] for c in result["reply"]["claims"]] == ["escalation_declined"]
+    assert api.posts == []
+
+
+def test_no_backstop_for_a_question_or_an_unusable_answer(api, today):
+    asked = make_agent(api, today, llm=SelfDecider()).turn("c1", ASHA, "Is order 1042 late?")
+    assert not any(d["reason"].startswith("CODE_PROPOSED") for d in asked["decisions"])
+    broken = make_agent(api, today, llm=BrokenPlanner()).turn("c2", ASHA, "Order 1042 is late, escalate it.")
+    assert api.posts == [] and not any(d["reason"].startswith("CODE_PROPOSED") for d in broken["decisions"])
+
+
+def test_the_evaluation_reports_how_often_code_had_to_propose():
+    class Cfg(Config):
+        def make_brain(self):
+            return SelfDecider()
+
+    m = compute(run_eval(Cfg("self-decider"), ESCALATE))
+    assert m["code_proposed_rate"]["num"] == len(ESCALATE)
+    assert m["pass_rate"]["num"] == len(ESCALATE)        # the job still gets done, by code's decision

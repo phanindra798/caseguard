@@ -246,6 +246,14 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
             except ModelOutputError as error:
                 # Fail safe: an unusable plan never becomes an action. Stop and reply with what is proven.
                 step = PlanStep(action="answer", reason=f"MODEL_ERROR: unusable plan ({str(error)[:200]})")
+            if (step.action == "answer" and view["customer_wants_escalation"] and not step.reason.startswith("MODEL_ERROR")
+                    and state.get("order") and state.get("case") and state.get("policy")):
+                # Code backstop: the customer asked for an escalation and every fact is known, yet the
+                # model wants to answer on its own (usually after judging eligibility itself). Deciding
+                # is code's job, so route to the eligibility check, which may still decline.
+                step = PlanStep(action="propose_escalation",
+                                reason=f"CODE_PROPOSED: customer asked and facts are known (model chose to answer: "
+                                       f"{step.reason[:150]})")
             if step.action == "call_tool" and step.tool is None and (step.args or {}).get("tool") in READ_TOOLS:
                 # A real model's common slip: the tool's name inside `args`. Repairing the FORMAT is safe
                 # (it is still only a read tool, checked below); guessing a missing name would not be.

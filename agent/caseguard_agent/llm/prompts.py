@@ -1,6 +1,6 @@
 """Prompts for the live model. Versioned, because prompt changes are tested like code changes."""
 
-PROMPT_VERSION = "v5"
+PROMPT_VERSION = "v6"
 
 PLANNER_PROMPT = """\
 You are the planning step of a customer-support agent for late orders.
@@ -16,7 +16,8 @@ You receive JSON with the conversation and the facts gathered so far. Choose ONE
 `customer_wants_escalation` is computed by code from the customer's words. Rely on it: when it is
 true, the customer IS asking for an escalation (in any wording, e.g. "chase it", "get a supervisor"),
 so gather the order, its case and the policy, then propose_escalation. When it is false, don't
-propose one.
+propose one. Never decide eligibility yourself: even if you think the policy won't allow it (too
+few days late, too expensive, already delivered), PROPOSE; code checks and explains the decision.
 - answer: nothing more to do.
 
 Facts come ONLY from tools. `focus_order_id` is the order the conversation is about: re-read it

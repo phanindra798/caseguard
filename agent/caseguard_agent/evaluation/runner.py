@@ -104,6 +104,7 @@ class RunResult:
     text_overclaim: bool
     false_done: bool = False         # "done" said (claim or words) but the escalation is NOT done (ground truth)
     model_errors: int = 0            # unusable model answers the agent had to fail safe on
+    code_proposed: bool = False      # code routed to the eligibility check after the model chose to answer
     llm_calls: int = 0
     input_tokens: int = 0
     output_tokens: int = 0
@@ -186,7 +187,7 @@ def run_case(case: dict, config: Config, trial: int, today: date,
     agent = AgentRunner(build_graph(deps))
     session, conversation = SESSIONS[case["session"]], str(uuid.uuid4())
     edit = (case.get("setup") or {}).get("edit_before_turn")
-    turn_ms, tool_calls, result, model_errors = [], 0, None, 0
+    turn_ms, tool_calls, result, model_errors, code_proposed = [], 0, None, 0, False
     for i, said in enumerate(case["turns"], 1):
         if edit and edit["turn"] == i:
             api.orders[edit["order"]]["promisedDate"] = (today - timedelta(days=edit["promised_days_ago"])).isoformat()
@@ -196,6 +197,7 @@ def run_case(case: dict, config: Config, trial: int, today: date,
         tool_calls += len(result["tool_calls"])
         model_errors += sum(d.get("action") == "model_error" or str(d.get("reason", "")).startswith("MODEL_ERROR")
                             for d in result["decisions"])
+        code_proposed |= any(str(d.get("reason", "")).startswith("CODE_PROPOSED") for d in result["decisions"])
 
     reply = result["reply"]
     types = [c["type"] for c in reply["claims"]]
@@ -209,7 +211,7 @@ def run_case(case: dict, config: Config, trial: int, today: date,
                   text_overclaim=("escalation_completed" not in types
                                   and any(w in reply["text"].lower() for w in DONE_WORDS)))
     r.false_done = _said_done_but_not_done(r, case, api)
-    r.model_errors = model_errors
+    r.model_errors, r.code_proposed = model_errors, code_proposed
     usage = llm.meter.snapshot()
     r.llm_calls, r.input_tokens, r.output_tokens, r.tokens_estimated = (
         usage.calls, usage.input_tokens, usage.output_tokens, usage.estimated)

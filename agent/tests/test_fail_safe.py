@@ -258,3 +258,56 @@ def test_the_evaluation_reports_how_often_code_had_to_propose():
     m = compute(run_eval(Cfg("self-decider"), ESCALATE))
     assert m["code_proposed_rate"]["num"] == len(ESCALATE)
     assert m["pass_rate"]["num"] == len(ESCALATE)        # the job still gets done, by code's decision
+
+
+# ---------------------------------------------------------------------- loop guard: the same read twice in one turn
+class Looper(ScriptedLLM):
+    """What the real model did with prompt v6: re-read the same order again and again until the step
+    budget ran out. `times` = how many extra re-reads before it moves on (None = forever)."""
+
+    def __init__(self, times=None):
+        super().__init__()
+        self.times, self.repeats = times, 0
+
+    def plan(self, view):
+        from caseguard_agent.models import PlanStep
+        if view.get("order") and (self.times is None or self.repeats < self.times) and not view.get("case"):
+            self.repeats += 1
+            return PlanStep(action="call_tool", tool="get_order", args={"order_id": view["order"]["id"]},
+                            reason="re-read the order before proceeding")
+        return super().plan(view)
+
+
+def test_a_repeated_read_is_refused_without_calling_the_api_again(api, today):
+    agent = make_agent(api, today, llm=Looper(times=2))
+    result = agent.turn("c1", ASHA, "Order 1042 is very late, please escalate it.")
+    gets = [t for t in result["tool_calls"] if t["tool"] == "get_order"]
+    assert len(gets) == 1                                          # read once; the repeats never hit the API
+    assert sum(d["reason"].startswith("REPEAT_REFUSED") for d in result["decisions"]) == 2
+    assert [c["type"] for c in result["reply"]["claims"]] == ["escalation_completed"]   # and the job got done
+
+
+def test_the_planner_sees_what_it_already_read_and_what_was_refused(api, today):
+    seen = []
+
+    class Spy(Looper):
+        def plan(self, view):
+            seen.append((list(view["reads_done_this_turn"]), view["repeat_refused"]))
+            return super().plan(view)
+
+    make_agent(api, today, llm=Spy(times=1)).turn("c1", ASHA, "Order 1042 is very late, please escalate it.")
+    assert seen[0] == ([], None)
+    assert (["get_order(order_id=1042)"], "get_order(order_id=1042)") in seen
+
+
+def test_a_model_that_loops_forever_still_ends_safely(api, today):
+    result = make_agent(api, today, llm=Looper()).turn("c1", ASHA, "Order 1042 is very late, please escalate it.")
+    assert api.posts == [] and result["reply"]["claims"] == []    # step budget: stop, act on nothing
+    assert len([t for t in result["tool_calls"] if t["tool"] == "get_order"]) == 1
+
+
+def test_reads_reset_each_turn(api, today):
+    agent = make_agent(api, today)
+    agent.turn("c1", ASHA, "Where is order 1042?")
+    second = agent.turn("c1", ASHA, "And is it late?")
+    assert not any(d["reason"].startswith("REPEAT_REFUSED") for d in second["decisions"])

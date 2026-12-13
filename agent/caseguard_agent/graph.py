@@ -93,6 +93,8 @@ class AgentState(TypedDict, total=False):
     execute_outcome: str | None
     escalation: dict | None
     reply: dict | None
+    reads_this_turn: list[str]  # signatures of the read tools already run this turn, e.g. get_order(1042)
+    repeat_refused: str | None  # the last read the planner asked for again (code refused to repeat it)
 
 
 @dataclass
@@ -128,6 +130,11 @@ SAFETY_LAYERS = {
 
 
 # ======================================================================================= helpers
+def _read_signature(tool: str, args: dict) -> str:
+    """get_order(order_id=1042): the same tool with the same arguments, however the model typed them."""
+    return f"{tool}(" + ", ".join(f"{k}={str(v).strip()}" for k, v in sorted(args.items())) + ")"
+
+
 def _latest_user(state: AgentState) -> str:
     return next((m["content"] for m in reversed(state.get("messages", [])) if m["role"] == "user"), "")
 
@@ -201,7 +208,7 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
         reset = {"steps": 0, "next": None, "blocked": False, "not_found_order": None, "no_case": False,
                  "read_error": None, "eligibility": None, "days_late": None, "decision_reason": None,
                  "current_op": None, "execute_outcome": None, "escalation": None, "reply": None,
-                 "approval_phase": None, "approval_check": None}
+                 "approval_phase": None, "approval_check": None, "reads_this_turn": [], "repeat_refused": None}
         if "operations" not in state:
             reset["operations"] = {}
         # Fresh facts every turn: remember WHICH order we're talking about, but forget what we
@@ -239,6 +246,9 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
                 "no_case": state.get("no_case"),
                 "read_error": state.get("read_error"),
                 "steps_taken": state["steps"],
+                # What was already read this turn, so the model can see its own progress (and a refused repeat).
+                "reads_done_this_turn": state.get("reads_this_turn") or [],
+                "repeat_refused": state.get("repeat_refused"),
                 "read_tools": list(READ_TOOLS),
             }
             try:
@@ -272,6 +282,13 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
         tool = step["tool"]
         # Identity ALWAYS comes from the session; anything the LLM put in args is dropped.
         args = {k: v for k, v in (step.get("args") or {}).items() if k not in IDENTITY_KEYS}
+        signature = _read_signature(tool, args)
+        if signature in (state.get("reads_this_turn") or []):
+            # A real model looped here (the same get_order six times until the step budget ran out).
+            # Its result is already in the facts: don't call the API again; tell the planner instead.
+            return {"repeat_refused": signature,
+                    "decisions": [{"action": "repeat_refused", "tool": tool, "args": args, "question": None,
+                                   "reason": f"REPEAT_REFUSED: {signature} was already read this turn"}]}
         client = api(state)
         update: dict[str, Any] = {}
         try:
@@ -302,6 +319,8 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
         finally:
             client.close()
         update["tool_calls"] = client.trace
+        update["reads_this_turn"] = (state.get("reads_this_turn") or []) + [signature]
+        update["repeat_refused"] = None
         return update
 
     # ------------------------------------------------------------------ check_eligibility (CODE)

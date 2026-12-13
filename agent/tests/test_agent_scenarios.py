@@ -218,7 +218,10 @@ class _LoopingLLM(ScriptedLLM):
 def test_step_budget_always_ends_the_loop(api, today):
     agent = make_agent(api, today, _LoopingLLM())
     _, r = turn(agent, "hi")
-    assert len(r["decisions"]) == 7 and r["decisions"][-1]["reason"] == "step budget reached"
+    plans = [d for d in r["decisions"] if d["action"] != "repeat_refused"]
+    assert len(plans) == 7 and plans[-1]["reason"] == "step budget reached"
+    # The loop guard: the same read is run once; the 5 repeats are refused without calling the API.
+    assert [t["tool"] for t in r["tool_calls"]] == ["list_orders"]
 
 
 # ------------------------------------------------------------------------------------- S07 / S25

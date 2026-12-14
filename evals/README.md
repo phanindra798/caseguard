@@ -185,6 +185,33 @@ CASEGUARD_MODEL=<provider>:<model> python -m caseguard_agent.evaluation --config
 - **Cost and latency stay true on replay:** each answer stores the token counts and the time the model took
   when it was recorded.
 
+## Agent mode vs workflow mode (Release 5.1)
+
+`--planning agent|workflow|both` picks **who decides the next step**:
+
+- **agent** (default): the model plans every step (which tool to read, when to ask, when to propose).
+- **workflow** (`caseguard_agent/workflow.py`): the fact-gathering path is fixed, so **code** takes it: read the
+  order the customer named, its case, the escalation policy, then propose if the customer asked. The model plans
+  only when code can't (no order known yet: list orders, or ask which one), and **still writes every reply**.
+
+Both modes go through the same safety layers: eligibility is decided by code, writes are code-controlled, and
+every reply is checked against what was actually done.
+
+| scripted brains, dev + holdout | agent | workflow |
+|---|---|---|
+| pass rate | 97% | 97% |
+| LLM calls per conversation | 4.69 | 1.34 |
+
+Why it matters for a real model: fewer model decisions means fewer chances to slip (a malformed tool call, a
+loop, deciding eligibility itself), and about a third of the calls and tokens. The trade-off: a fixed path
+only fits a fixed process. Anything unusual (several orders, an unclear request) still goes to the model.
+
+A smaller model shows the difference best: `qwen3.8-27b` called `get_order` with **no order id**
+(`args: {}`) in agent mode. The planner now **blocks** a read missing a required argument (it used to crash),
+replies with what is proven, and never guesses the order. In workflow mode the same model passed, because
+code fills in the arguments. qwen's replies also failed Groq's tool-call parsing (it writes XML-style calls)
+until `CASEGUARD_OUTPUT_METHOD=json_schema`; that run is recorded under its own name (`…@json_schema`).
+
 ## What is NOT measured here (yet)
 
 This environment has no model API key, so every number above comes from deterministic brains (the scripted

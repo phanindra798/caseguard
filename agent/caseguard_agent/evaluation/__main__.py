@@ -95,6 +95,10 @@ def main(argv=None) -> int:
     ap.add_argument("--configs", default="scripted,gullible,gullible-noguard,overclaim,overclaim-noguard")
     ap.add_argument("--trials", type=int, default=1)
     ap.add_argument("--split", default="all", choices=["dev", "holdout", "holdout2", "all"])
+    ap.add_argument("--models", help="comma-separated <provider>:<model> for the live config "
+                                      "(default: CASEGUARD_MODEL); each model has its own recording file")
+    ap.add_argument("--planning", choices=["agent", "workflow", "both"], default="agent",
+                    help="who plans the fact-gathering steps (see caseguard_agent/workflow.py)")
     ap.add_argument("--limit", type=int, help="only the first N conversations of the split (a cheap smoke test)")
     ap.add_argument("--report", type=Path)
     ap.add_argument("--failures", action="store_true", help="list every failed run")
@@ -104,12 +108,24 @@ def main(argv=None) -> int:
     rec.add_argument("--record", type=Path, metavar="DIR", help="reuse saved answers, ask the model for the rest, save them")
     rec.add_argument("--replay", type=Path, metavar="DIR", help="saved answers only: no model calls, no API key")
     args = ap.parse_args(argv)
-    if "live" in args.configs:
-        CONFIGS["live"] = Config(f"live: {os.getenv('CASEGUARD_MODEL')}", "live", True, os.getenv("CASEGUARD_MODEL"))
+    models = (args.models or os.getenv("CASEGUARD_MODEL") or "").split(",")
+    modes = ["agent", "workflow"] if args.planning == "both" else [args.planning]
+    keys = []
+    for key in args.configs.split(","):
+        if key != "live":
+            keys += [key] if modes == ["agent"] else [f"{key}/{m}" for m in modes]
+            for m in modes:
+                CONFIGS[f"{key}/{m}"] = replace(CONFIGS[key], name=f"{CONFIGS[key].name}, {m}", planning=m)
+            continue
+        for model in filter(None, models):
+            for m in modes:
+                k = f"live[{model}]/{m}"
+                CONFIGS[k] = Config(f"{model}, {m}", "live", True, model, planning=m)
+                keys.append(k)
     cases = load_cases(split=args.split)[:args.limit] if args.limit else load_cases(split=args.split)
     named, all_results = [], {}
     runs = []
-    for key in args.configs.split(","):
+    for key in keys:
         runs.append((key, CONFIGS[key]))
         if args.ablate:
             runs += [(f"{key}-no-{layer}", replace(CONFIGS[key], name=f"{CONFIGS[key].name}, {layer} OFF",

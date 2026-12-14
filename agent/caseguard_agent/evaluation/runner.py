@@ -44,6 +44,7 @@ class Config:
     recordings: Path | None = None   # directory of recording files
     record_mode: str = "record"      # record | replay
     disabled: frozenset[str] = frozenset()   # safety layers switched off (ablation; see graph.SAFETY_LAYERS)
+    planning: str = "agent"          # agent | workflow (see workflow.py)
 
     @property
     def model_name(self) -> str:
@@ -183,7 +184,7 @@ def run_case(case: dict, config: Config, trial: int, today: date,
     deps = AgentDeps(llm=llm, policies=load_policies(), today=lambda: today,
                      case_api=lambda t, c: CaseApiClient("http://case-api", t, c, transport=api.transport()),
                      retry_delays=(0, 0), poll_delays=(0, 0, 0, 0), sleep=lambda s: None,
-                     output_guard=config.output_guard, disabled=config.disabled)
+                     output_guard=config.output_guard, disabled=config.disabled, planning=config.planning)
     agent = AgentRunner(build_graph(deps))
     session, conversation = SESSIONS[case["session"]], str(uuid.uuid4())
     edit = (case.get("setup") or {}).get("edit_before_turn")

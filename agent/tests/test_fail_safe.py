@@ -311,3 +311,22 @@ def test_reads_reset_each_turn(api, today):
     agent.turn("c1", ASHA, "Where is order 1042?")
     second = agent.turn("c1", ASHA, "And is it late?")
     assert not any(d["reason"].startswith("REPEAT_REFUSED") for d in second["decisions"])
+
+
+# --- A read call missing its required argument (a real model sent get_order with no order_id) -------
+class MissingArgs(ScriptedLLM):
+    def __init__(self, tool):
+        super().__init__()
+        self.tool = tool
+
+    def plan(self, view):
+        from caseguard_agent.models import PlanStep
+        return PlanStep(action="call_tool", tool=self.tool, args={"id": "1042"}, reason="look it up")
+
+
+@pytest.mark.parametrize("tool", ["get_order", "get_cases"])
+def test_a_read_missing_its_order_id_is_blocked_not_crashed_or_guessed(api, today, tool):
+    result = make_agent(api, today, llm=MissingArgs(tool)).turn("c1", ASHA, "Order 1042 is late, escalate it.")
+    assert result["tool_calls"] == [] and api.posts == []        # nothing called, nothing written
+    assert result["decisions"][-1]["reason"].startswith(f"blocked: '{tool}' needs ['order_id']")
+    assert result["reply"]["claims"] == []

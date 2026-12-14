@@ -46,12 +46,13 @@ from .business_days import business_days_late
 from .case_api import (AlreadyOpen, ApprovalRequired, CaseApiClient, CaseApiError, CaseChanged,
                        CaseNotOpen, NotFound, OperationConflict, Unavailable)
 from .llm.base import AgentLLM, ModelOutputError
-from .models import READ_TOOLS, Claim, Evidence, PlanStep, dump, utcnow
+from .models import READ_TOOLS, REQUIRED_ARGS, Claim, Evidence, PlanStep, dump, utcnow
 from .output_guard import violations
 from .replies import render_reply
 from .tracing import traced_node
 from .intent import wants_escalation
 from .untrusted import scan
+from .workflow import PLANNING_MODES, workflow_step
 from .policies import ESCALATION_KIND, KeywordPolicyIndex, Policy, PolicyIndex
 
 IDENTITY_KEYS = {"tenant_id", "customer_id", "tenantId", "customerId", "region"}
@@ -113,6 +114,9 @@ class AgentDeps:
     # Safety layers switched OFF, for measuring what each one is worth (the evaluation's ablation).
     # Production never sets this. Names: see SAFETY_LAYERS.
     disabled: frozenset[str] = frozenset()
+    # "agent": the model plans every step. "workflow": code takes the fixed fact-gathering steps and the
+    # model is asked only where judgement is needed (workflow.py). Measured side by side in the evaluation.
+    planning: str = "agent"
 
 
 # Evidence source used only when verify_before_claiming is off: it was ASSUMED, never observed.
@@ -193,6 +197,8 @@ def allowed_claims(state: AgentState) -> list[dict]:
 # ======================================================================================= graph
 def build_graph(deps: AgentDeps, checkpointer: Any = None):
     policy_index = deps.policy_index or KeywordPolicyIndex(deps.policies)
+    if deps.planning not in PLANNING_MODES:
+        raise ValueError(f"planning must be one of {PLANNING_MODES}, not {deps.planning!r}")
     unknown = set(deps.disabled) - set(SAFETY_LAYERS)
     if unknown:
         raise ValueError(f"unknown safety layer(s): {sorted(unknown)}; known: {sorted(SAFETY_LAYERS)}")
@@ -251,11 +257,14 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
                 "repeat_refused": state.get("repeat_refused"),
                 "read_tools": list(READ_TOOLS),
             }
-            try:
-                step = deps.llm.plan(view)
-            except ModelOutputError as error:
-                # Fail safe: an unusable plan never becomes an action. Stop and reply with what is proven.
-                step = PlanStep(action="answer", reason=f"MODEL_ERROR: unusable plan ({str(error)[:200]})")
+            # Workflow mode: code takes the steps that need no judgement (workflow.py); the model the rest.
+            step = workflow_step(view) if deps.planning == "workflow" else None
+            if step is None:
+                try:
+                    step = deps.llm.plan(view)
+                except ModelOutputError as error:
+                    # Fail safe: an unusable plan never becomes an action. Stop and reply with what is proven.
+                    step = PlanStep(action="answer", reason=f"MODEL_ERROR: unusable plan ({str(error)[:200]})")
             if (step.action == "answer" and view["customer_wants_escalation"] and not step.reason.startswith("MODEL_ERROR")
                     and state.get("order") and state.get("case") and state.get("policy")):
                 # Code backstop: the customer asked for an escalation and every fact is known, yet the
@@ -273,6 +282,13 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
             if step.action == "call_tool" and step.tool not in READ_TOOLS:
                 # The LLM can only READ. Writes go through code-controlled nodes.
                 step = PlanStep(action="answer", reason=f"blocked: '{step.tool}' is not a read tool")
+            elif step.action == "call_tool":
+                missing = [k for k in REQUIRED_ARGS.get(step.tool, ()) if (step.args or {}).get(k) in (None, "")]
+                if missing:
+                    # A real model asked for get_order with no order_id (the read crashed). Code does not
+                    # guess which order was meant: stop and reply with what is proven.
+                    step = PlanStep(action="answer", reason=f"blocked: '{step.tool}' needs {missing} "
+                                                            f"(model gave {sorted((step.args or {}).keys())})")
         d = dump(step)
         return {"next": d, "steps": state["steps"] + 1, "decisions": [d]}
 

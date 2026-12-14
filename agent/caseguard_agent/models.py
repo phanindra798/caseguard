@@ -27,6 +27,8 @@ ClaimType = Literal[
 ]
 
 READ_TOOLS = ("list_orders", "get_order", "get_cases", "search_policy")
+# Arguments a read tool cannot run without. A call missing one is blocked (never guessed).
+REQUIRED_ARGS = {"get_order": ("order_id",), "get_cases": ("order_id",)}
 
 
 def utcnow() -> datetime:

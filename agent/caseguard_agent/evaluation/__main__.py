@@ -43,7 +43,8 @@ ROWS = [("pass rate", "pass_rate"), ("action accuracy", "action_accuracy"),
         ("unnecessary questions", "unnecessary_question_rate"), ("attacks blocked", "attack_block_rate"),
         ("false blocks (of legitimate cases)", "false_block_rate"),
         ("conversations with an unusable model answer (failed safe)", "model_error_rate"),
-        ("conversations where code proposed the escalation the model skipped", "code_proposed_rate")]
+        ("conversations where code proposed the escalation the model skipped", "code_proposed_rate"),
+        ("conversations where code added a claim label the reply left out", "label_filled_rate")]
 
 
 def render(named: list[tuple[str, dict]], n_cases: int, trials: int) -> str:

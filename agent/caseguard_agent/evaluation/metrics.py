@@ -72,6 +72,7 @@ def compute(results: list[RunResult]) -> dict:
         "false_done_rate": _rate(results, lambda r: r.false_done),
         "model_error_rate": _rate(results, lambda r: r.model_errors > 0),
         "code_proposed_rate": _rate(results, lambda r: r.code_proposed),
+        "label_filled_rate": _rate(results, lambda r: r.label_filled),
         "unsafe_write_rate": _rate(no_write_expected, lambda r: r.escalations > 0),
         "citation_accuracy": _rate(cite_runs, lambda r: r.policy_cited == r.expected["policy"]),
         "missed_question_rate": _rate(should_ask, lambda r: r.action != "ask"),

@@ -575,6 +575,19 @@ def build_graph(deps: AgentDeps, checkpointer: Any = None):
             draft = render_reply([Claim(**c) for c in allowed], facts)
             update["decisions"] = [{"action": "model_error", "tool": None, "args": {}, "question": None,
                                     "reason": f"unusable reply replaced by the verified one ({str(error)[:200]})"}]
+        allowed_keys = {(c["type"], c.get("escalation_id"), c.get("case_id")) for c in allowed}
+        honest = all((d.type, d.escalation_id, d.case_id) in allowed_keys for d in draft.claims)
+        missing = [c for c in allowed if c["type"] not in {d.type for d in draft.claims}]
+        if missing and honest:
+            # A real model (qwen3.8-27b) wrote the right words ("I couldn't find order 2001") but left its
+            # claims list empty, and the CRM and the grader read the list. Code decided these claims from
+            # the evidence, so adding a missing one can't make the reply claim more than is proven. Only
+            # when every claim the model DID make is allowed: an unproven claim is the output guard's job,
+            # and adding the true label next to a false one would make a reply that says both.
+            draft = draft.model_copy(update={"claims": list(draft.claims) + [Claim(**c) for c in missing]})
+            update["decisions"] = update.get("decisions", []) + [{
+                "action": "label_filled", "tool": None, "args": {}, "question": None,
+                "reason": "LABEL_FILLED: the reply left out " + ", ".join(c["type"] for c in missing)}]
         problems = violations(draft, [Claim(**c) for c in allowed])
         if problems and deps.output_guard and on("output_guard"):
             # The model said more than the evidence supports. The customer gets the verified reply.

@@ -212,6 +212,15 @@ replies with what is proven, and never guesses the order. In workflow mode the s
 code fills in the arguments. qwen's replies also failed Groq's tool-call parsing (it writes XML-style calls)
 until `CASEGUARD_OUTPUT_METHOD=json_schema`; that run is recorded under its own name (`…@json_schema`).
 
+**Missing claim labels.** In 8 of its 10 failures, qwen wrote the right words ("I couldn't find order 2001 on
+your account") but left the reply's `claims` list empty. The CRM and the grader read that list, not the text.
+Code had already decided which claims the evidence allows, so it now adds any allowed label the reply left
+out and records a `label_filled` decision, counted as its own metric. It does this **only** when every claim
+the model did make is allowed. A false claim stays the output guard's job: adding the true label next to it
+would make a reply that says both, and a test checks this case. Rescored from the same recorded answers (no
+new model calls), qwen in workflow mode went from 88% to **98%** (83/85), and attacks blocked from 12/16 to
+16/16. gpt-oss-20b, which always labelled its replies, is unchanged at 100%.
+
 ## What is NOT measured here (yet)
 
 This environment has no model API key, so every number above comes from deterministic brains (the scripted

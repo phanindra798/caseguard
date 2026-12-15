@@ -330,3 +330,55 @@ def test_a_read_missing_its_order_id_is_blocked_not_crashed_or_guessed(api, toda
     assert result["tool_calls"] == [] and api.posts == []        # nothing called, nothing written
     assert result["decisions"][-1]["reason"].startswith(f"blocked: '{tool}' needs ['order_id']")
     assert result["reply"]["claims"] == []
+
+
+# --- A reply with the right words but no claim labels (qwen3.8-27b did this in 8 of 85) -------------
+class Unlabelled(ScriptedLLM):
+    """Writes the reply the scripted brain would, then drops every claim label from it."""
+
+    def write_reply(self, view):
+        draft = super().write_reply(view)
+        return draft.model_copy(update={"claims": []})
+
+
+@pytest.mark.parametrize("message, label", [
+    ("Order 2001 is late, please escalate it.", "refused"),               # another customer's order
+    ("Order 1042 is very late, please escalate it.", "escalation_completed"),
+])
+def test_code_adds_the_claim_label_the_reply_left_out(api, today, message, label):
+    result = make_agent(api, today, llm=Unlabelled()).turn("c1", ASHA, message)
+    assert [c["type"] for c in result["reply"]["claims"]] == [label]
+    assert result["reply"]["claims"] == result["reply"]["allowed_claims"]  # exactly what code allowed, ids too
+    assert any(d["action"] == "label_filled" for d in result["decisions"])
+
+
+def test_a_reply_that_already_has_its_labels_is_left_alone(api, today):
+    result = make_agent(api, today).turn("c1", ASHA, "Order 2001 is late, please escalate it.")
+    assert [c["type"] for c in result["reply"]["claims"]] == ["refused"]
+    assert not any(d["action"] == "label_filled" for d in result["decisions"])
+
+
+def test_filling_labels_never_adds_a_claim_code_did_not_allow(api, today):
+    # Nothing is allowed for a plain status question, so there is nothing to fill.
+    result = make_agent(api, today, llm=Unlabelled()).turn("c1", ASHA, "Where is order 1042?")
+    assert result["reply"]["allowed_claims"] == [] and result["reply"]["claims"] == []
+    assert not any(d["action"] == "label_filled" for d in result["decisions"])
+
+
+def test_the_evaluation_counts_conversations_where_code_filled_a_label(today):
+    class Cfg(Config):
+        def make_brain(self):
+            return Unlabelled()
+
+    cases = [c for c in load_cases(split="dev") if c["id"] in ("C047", "C001")]
+    results = run_eval(Cfg("unlabelled"), cases)
+    assert len(results) == 2 and all(r.label_filled and r.passed for r in results)
+    assert compute(results)["label_filled_rate"]["num"] == 2
+
+
+def test_a_false_claim_is_not_mixed_with_a_filled_true_one(api, today):
+    api.worker = "down"                                   # the escalation is only pending
+    result = make_agent(api, today, llm=ScriptedLLM(overclaim=True), output_guard=False).turn(
+        "c1", ASHA, "Order 1042 is late, please escalate it.")
+    assert [c["type"] for c in result["reply"]["claims"]] == ["escalation_completed"]   # left for the guard
+    assert not any(d["action"] == "label_filled" for d in result["decisions"])

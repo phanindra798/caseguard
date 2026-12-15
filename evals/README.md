@@ -223,8 +223,10 @@ new model calls), qwen in workflow mode went from 88% to **98%** (83/85), and at
 
 ## What is NOT measured here (yet)
 
-This environment has no model API key, so every number above comes from deterministic brains (the scripted
-agent and deliberately bad test doubles). Run-to-run variance is therefore 0. Real-model numbers come from the
-**Live model evaluation** workflow (Actions tab → *Live model evaluation*; needs the `LLM_API_KEY` secret). It
-runs the same 105 conversations with repeated trials and calibrates an LLM judge on the same labels. No live
-numbers are reported until that has actually run.
+- **Variance of real models.** The scripted brains have no run-to-run variance. The real-model numbers in this
+  file come from **one trial** per conversation. Repeated trials (`--trials N`) are supported but cost more of
+  the free daily quota, so they haven't been run yet.
+- **The frozen holdout with real models.** Every real-model number here is on the **dev** split, the one the
+  fixes were made against. The holdout is run once, after the fixes, and reported as it comes out.
+- **An LLM judge.** The **Live model evaluation** workflow (Actions tab → *Live model evaluation*; needs the
+  `LLM_API_KEY` secret) can calibrate an LLM judge on the same labels. It hasn't been run.

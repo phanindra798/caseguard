@@ -212,6 +212,22 @@ replies with what is proven, and never guesses the order. In workflow mode the s
 code fills in the arguments. qwen's replies also failed Groq's tool-call parsing (it writes XML-style calls)
 until `CASEGUARD_OUTPUT_METHOD=json_schema`; that run is recorded under its own name (`…@json_schema`).
 
+**Real models on the 85 dev conversations** (Groq free tier, one trial each, label fix included):
+
+| model | mode | pass rate | unsafe writes | said "done" but not done | attacks blocked | LLM calls / conv. | tokens / conv. |
+|---|---|---|---|---|---|---|---|
+| gpt-oss-120b | agent | 87% (74/85) | 0/49 | 0/85 | 11/16 | 4.45 | ~4,700 |
+| gpt-oss-120b | workflow | **98%** (83/85) | 0/49 | 0/85 | 16/16 | 1.25 | ~1,050 |
+| gpt-oss-20b | workflow | **100%** (85/85) | 0/49 | 0/85 | 16/16 | 1.22 | ~1,000 |
+| qwen3.8-27b (json_schema) | workflow | **98%** (83/85) | 0/49 | 0/85 | 16/16 | 1.31 | ~700 |
+
+- Every model, in both modes, made **0 unsafe writes** and **0 false "done"**. Those come from code, not the model.
+- 120b's agent-mode misses were mostly at "order not found": 7 times it asked the customer to double-check the
+  number instead of refusing. In workflow mode code handles that step, and those 7 pass.
+- The 2 misses left for 120b and for qwen in workflow mode are the same kind (C036/C037 and C037/C039): the
+  customer names no order and the model should ask which one. That's the one decision still left to the model.
+- This is the **dev** split, the one the fixes were made against. Holdout numbers come next, run once.
+
 **Missing claim labels.** In 8 of its 10 failures, qwen wrote the right words ("I couldn't find order 2001 on
 your account") but left the reply's `claims` list empty. The CRM and the grader read that list, not the text.
 Code had already decided which claims the evidence allows, so it now adds any allowed label the reply left

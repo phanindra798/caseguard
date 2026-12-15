@@ -516,4 +516,4 @@ Tests were also verified by **breaking the code on purpose**: removing the owner
 | 4.2 | Operations: Prometheus metrics, 7 unit-tested alert rules with runbooks, retention jobs with a broker-checked dedupe guard, metric checks in the harness | ✅ Done |
 | 4.3 | `make demo`: the story in four acts against the real stack, every step checked; runs in CI; transcript in `docs/DEMO.md` | ✅ Done |
 | 4.4 | Evaluation with error bars: 95% confidence intervals; a frozen, hash-pinned holdout that found a real safety bug (fixed by moving the error to the safe side) | ✅ Done |
-| 5.1 | Real-model evaluation: record and replay of model answers (free reruns, resumable across daily limits), safety-layer ablation | 🔨 In progress (real-model run pending) |
+| 5.1 | Real-model evaluation: record and replay of model answers (free reruns, resumable across daily limits), safety-layer ablation, agent vs workflow planning, 3 Groq models on dev (87–100%, 0 unsafe writes) | 🔨 In progress (holdout run pending) |

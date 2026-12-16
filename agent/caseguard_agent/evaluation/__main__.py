@@ -95,7 +95,7 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--configs", default="scripted,gullible,gullible-noguard,overclaim,overclaim-noguard")
     ap.add_argument("--trials", type=int, default=1)
-    ap.add_argument("--split", default="all", choices=["dev", "holdout", "holdout2", "all"])
+    ap.add_argument("--split", default="all", choices=["dev", "holdout", "holdout2", "holdouts", "all"])
     ap.add_argument("--models", help="comma-separated <provider>:<model> for the live config "
                                       "(default: CASEGUARD_MODEL); each model has its own recording file")
     ap.add_argument("--planning", choices=["agent", "workflow", "both"], default="agent",

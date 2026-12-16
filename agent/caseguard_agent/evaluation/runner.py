@@ -122,7 +122,10 @@ class RunResult:
 
 def load_cases(path: Path = CASES, split: str = "all") -> list[dict]:
     cases = yaml.safe_load(path.read_text())
-    return cases if split == "all" else [c for c in cases if c.get("split", "dev") == split]
+    if split == "all":
+        return cases
+    wanted = ("holdout", "holdout2") if split == "holdouts" else (split,)   # "holdouts": both frozen sets
+    return [c for c in cases if c.get("split", "dev") in wanted]
 
 
 def action_of(claim_types: list[str]) -> str:

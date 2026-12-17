@@ -101,12 +101,15 @@ Run everything that CI runs: `make test`, `make harness-tracing`, `make demo`, `
 **Stack:** Java 21 · Spring Boot 4 · PostgreSQL 16 + pgvector · Apache Kafka 4 (KRaft) · Python 3.12 ·
 LangGraph · FastAPI · OpenTelemetry + Jaeger · Micrometer + Prometheus · Docker Compose · GitHub Actions (9 jobs).
 
-**Honest limits:** every evaluation number comes from a deterministic scripted agent and deliberately bad
-test models; there is no live-model result yet (the opt-in *Live model evaluation* workflow runs one when an
-API key is added). The scripted agent's hand-written intent rules score 85% (17/20) and 95% (39/41) on two
-holdouts. With so few cases those numbers are wide (95% CI 64–95% and 84–99%), and the misses are always new
-words the rules don't know. That's the argument for a real model, measured with the same dataset. Labels for the judge calibration were written by
-the author.
+**Honest limits:**
+- The test conversations were written by the author, not taken from real customers.
+- Real models (three free models on Groq) were measured with **one trial** per conversation:
+  87–100% on dev and **about 90% on the 61-conversation holdout**, with 0 unsafe writes and 0 false
+  "done" for every model ([`evals/README.md`](evals/README.md)).
+- The holdout showed that the keyword rule deciding "does the customer want an escalation?" was overfit to dev
+  wording ("get a supervisor involved" wasn't recognised). It is reported, not patched: a fix needs a fresh
+  test set to be measured honestly.
+- Labels for the judge calibration were written by the author.
 
 ## The agent
 

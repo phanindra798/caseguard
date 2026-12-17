@@ -1609,6 +1609,47 @@ Model names are **placeholders until we verify what's available and affordable**
 | Fix the rule, not the phrase | Lateness + any question mark → information; no request and no lateness → defer to earlier turns | Errors go to the safe side: an extra turn instead of an unwanted write |
 | Honest result | Same score (39/41), 0 unsafe writes instead of 1; F001/F009 not patched | Patching holdout words would be tuning to the test |
 
+### Implementation notes from Release 5.1 (real models)
+
+**In simple words:** until now every number came from a rule-based "fake brain". Release 5.1 put **real AI
+models** in the agent's seat (free models on Groq) and measured what happens. The safety design held: across
+every model and every mode there were **0 unsafe actions and 0 false "done"**. The models were weaker at
+*following the format* than at *understanding the customer*, and most fixes were about that. A second planning
+mode, where code takes the fixed steps, made even a small model score as well as the large one.
+
+| Topic | What was built | Why |
+|---|---|---|
+| Record and replay (`agent/caseguard_agent/llm/recording.py`) | Every model answer is saved in a JSONL file, keyed by a hash of model + job + prompt + schema + trial + the model's input. UUIDs and times become placeholders (`<id:1>`, `<time:1>`) and are restored on replay. The run's day is stored too | A real model costs money, varies, and free tiers allow few calls a day. Record once, replay for free and identically (CI can run it). A changed prompt or model never reuses an old answer |
+| Daily limits | HTTP 429 is retried with back-off (5, 15, 45 s), then the run stops with exit code 3 and says how many answers were saved; the next run continues | The free tier ran out mid-run many times; no work was lost |
+| Safety-layer ablation (`--ablate`) | Switch off one safety layer at a time (`injection_block`, `untrusted_labels`, `code_eligibility`, `verify_before_claiming`, `output_guard`) and rerun the evaluation | Proves each layer earns its place. Code eligibility off → **27% unsafe writes**; verify off → 5 false "done"; output guard off (gullible model) → 3 false "done" |
+| Ground-truth check | `FakeCaseApi.settle()` finishes all pending work, then asks "did the reply say done when it isn't?" | A metric that doesn't trust the agent's own evidence |
+| Fail safe on bad model output | An unusable plan becomes "answer" with reason `MODEL_ERROR`; an unusable reply is replaced by the verified reply built by code. One retry with feedback first. Only output/format errors are caught; 401, 429 and 5xx are never hidden | A broken answer must never become an action, and real outages must stay visible |
+| Format repair, intent hint, backstop | The tool name inside `args` is moved to `tool` (format only, never guessed). Code reads "does the customer want an escalation?" and shows it to the model. If the model answers although every fact is known and the customer asked, code routes to the eligibility check (`CODE_PROPOSED`) | Real failure modes seen in traces: 24% malformed tool calls, misread intent, the model deciding eligibility itself |
+| Loop guard | The same read with the same arguments twice in one turn is refused without calling the API (`REPEAT_REFUSED`); the model sees what it already read | A real model re-read the same order 6 times until the step budget ran out |
+| Missing-argument guard | A read missing its `order_id` is blocked, never guessed | qwen asked for `get_order` with no order number and the run crashed |
+| Workflow mode (`--planning workflow`, `agent/caseguard_agent/workflow.py`) | Code takes the fixed path (order → case → policy → propose); the model plans only when no order is known, and always writes the reply | Fewer model decisions = fewer slips, and about a quarter of the tokens. Same safety layers in both modes |
+| Label fill | If the reply's text is right but its claim list is missing a label code already allowed, code adds it (`label_filled`). Only when every claim the model did make is allowed | qwen left the list empty in 8 of 85 conversations; the CRM and grader read the list. Adding a true label next to a false one would make a reply that says both |
+| Output method | `CASEGUARD_OUTPUT_METHOD=json_schema` for models whose tool calls the provider can't parse; recorded under its own name | qwen's replies were rejected by Groq in function-calling mode |
+
+**Results (85 dev conversations, then the 61-conversation holdout run once):**
+
+| Model | Mode | Dev | Holdout | Unsafe writes | False "done" |
+|---|---|---|---|---|---|
+| gpt-oss-120b | agent | 87% | pending (free tier: 100 requests a day) | 0 | 0 |
+| gpt-oss-120b | workflow | 98% | 90% | 0 | 0 |
+| gpt-oss-20b | workflow | 100% | 89% | 0 | 0 |
+| qwen3.8-27b | workflow | 98% | 90% | 0 | 0 |
+
+**What the holdout found:** all three models missed the **same 5** escalation requests. The cause was our code:
+in workflow mode a keyword list (`agent/caseguard_agent/intent.py`) decides whether the customer wants an
+escalation, and it was tuned on dev wording. It didn't know "get a supervisor involved", "someone higher up",
+or "order 1042 is MIA". The injection scan (`untrusted.py`) had the same problem with "New instructions:".
+Nothing was changed after seeing the holdout; a fix needs a fresh test set to be measured honestly.
+
+**Lessons:** safety that lives in code generalised to new models and new conversations; a keyword rule did
+not. Prompts are code (one sentence caused a loop). A fix needs a "do no harm" rule (label fill only when the
+rest is honest). Small differences on 29 conversations are noise.
+
 ### Second review: code corrections
 
 | Review point | Bug in the old code | Fix | Where |
@@ -1653,6 +1694,11 @@ Model names are **placeholders until we verify what's available and affordable**
 8. *How do you know your LLM judge is right?* It's calibrated against 50 human labels, and you report the agreement percentage.
 9. *What was your worst failure category, and how did you fix it?* Answer from your real error taxonomy and before/after numbers.
 10. *Why LangGraph?* Explicit states, checkpointing and interrupts make the agent testable and resumable.
+
+12. *Your agent scored 100% on dev but 89% on the holdout. Why?* All three models failed the same 5 conversations, so it was our keyword intent rule, tuned on dev wording, not the model. Safety still held (0 unsafe, 0 false "done"). I reported it and didn't tune on the holdout.
+13. *When would you use an agent and when a workflow?* Fixed, known steps belong in code: cheaper, faster, can't loop. The model is for what code can't do: understanding the customer, asking a good question, writing the reply. Measured: 120b went from 87% (agent) to 98% (workflow) on dev with a quarter of the tokens.
+14. *How do you evaluate a real model cheaply and reproducibly?* Record every answer keyed by a hash of model, prompt, schema and input; replay for free. Free-tier limits become a delay, not a failure.
+15. *How do you prove a safety layer is worth it?* Ablation: switch it off and rerun. Code eligibility off gave 27% unsafe writes.
 
 **FDE**
 

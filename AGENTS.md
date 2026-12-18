@@ -88,7 +88,7 @@ cd agent && GROQ_API_KEY=proxy-injected .venv/bin/python -m caseguard_agent.eval
 - **Release 5.1 (real models):** record/replay, ablation, fail-safe handling of bad model output, loop guard,
   workflow planning mode, label fill. Dev: 87–100%; holdout: ~90% for gpt-oss-120b, gpt-oss-20b and qwen in
   workflow mode. **0 unsafe writes and 0 false "done" for every model.**
-- **Still running:** gpt-oss-120b **agent mode** on the holdout (3 of 61 done; the free tier allows 100
+- **Still running:** gpt-oss-120b **agent mode** on the holdout (53 of 61 done; the free tier allows 100
   requests a day for that model). Continue with:
 
   ```bash
